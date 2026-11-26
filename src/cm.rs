@@ -13,8 +13,8 @@ fn squash(d: i32) -> i32 {
         return 0;
     }
     const T: [i32; 33] = [
-        1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994, 3348, 3607, 3785, 3901, 3975,
-        4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094,
+        1, 2, 3, 6, 10, 16, 27, 45, 73, 120, 194, 310, 488, 747, 1101, 1546, 2047, 2549, 2994,
+        3348, 3607, 3785, 3901, 3975, 4022, 4050, 4068, 4079, 4085, 4089, 4092, 4093, 4094,
     ];
     let w = d & 127;
     let i = ((d >> 7) + 16) as usize;
@@ -32,22 +32,26 @@ impl Tables {
         let mut pi = 0usize;
         for x in -2047..=2047 {
             let v = squash(x) as usize;
-            for i in pi..=v {
-                stretch[i] = x as i16;
+            if pi <= v {
+                stretch[pi..=v].fill(x as i16);
             }
             pi = v + 1;
         }
-        for i in pi..4096 {
-            stretch[i] = 2047;
+        if pi < 4096 {
+            stretch[pi..4096].fill(2047);
         }
-        let dt = (0..1024).map(|n| (65536.0 / (n as f64 + 1.5)) as i32).collect();
+        let dt = (0..1024)
+            .map(|n| (65536.0 / (n as f64 + 1.5)) as i32)
+            .collect();
         Tables { stretch, dt }
     }
 }
 
 #[inline]
 fn hmix(a: u32, b: u32) -> u32 {
-    (a.wrapping_mul(0x2F0B_4A27) ^ b.wrapping_mul(0x9E37_79B1)).rotate_left(13).wrapping_mul(0x85EB_CA6B)
+    (a.wrapping_mul(0x2F0B_4A27) ^ b.wrapping_mul(0x9E37_79B1))
+        .rotate_left(13)
+        .wrapping_mul(0x85EB_CA6B)
 }
 
 struct Mixer {
@@ -60,7 +64,13 @@ struct Mixer {
 
 impl Mixer {
     fn new(n: usize, nsets: usize, init: i32, lr: i32) -> Self {
-        Mixer { n, w: vec![init; n * nsets], sel: 0, pr: 2048, lr }
+        Mixer {
+            n,
+            w: vec![init; n * nsets],
+            sel: 0,
+            pr: 2048,
+            lr,
+        }
     }
     fn mix(&mut self, x: &[i32], sel: usize) -> i32 {
         self.sel = sel * self.n;
@@ -159,7 +169,7 @@ fn hist_init(st: usize) -> i32 {
     if st <= 1 {
         return 1 << 15;
     }
-    let len = 63 - (st as u64).leading_zeros() as usize + 0;
+    let len = 63 - (st as u64).leading_zeros() as usize;
     let len = len.min(5);
     let bits = st & ((1 << len) - 1);
     let ones = bits.count_ones() as i32;
@@ -191,7 +201,7 @@ impl Predictor {
             bits,
             tabs: (0..NH).map(|_| vec![slot0; 1 << bits]).collect(),
             hist: (0..NH).map(|_| vec![1u8; 1 << bits]).collect(),
-            hsm: (0..NH).map(|_| (0..64).map(|st| hist_init(st)).collect()).collect(),
+            hsm: (0..NH).map(|_| (0..64).map(hist_init).collect()).collect(),
             t0: vec![slot0; 256],
             t1: vec![slot0; 65536],
             hb: [0; NH],
@@ -251,7 +261,11 @@ impl Predictor {
             let s = self.tabs[i][self.idx[i]];
             self.slot_in(s, i * 2, &mut inp);
             let hs = self.hist[i][self.idx[i]] as usize;
-            inp[NCTX * 2 + 3 + i] = if hs <= 1 { 0 } else { self.tb.stretch[(self.hsm[i][hs] >> 4).clamp(1, 4094) as usize] as i32 };
+            inp[NCTX * 2 + 3 + i] = if hs <= 1 {
+                0
+            } else {
+                self.tb.stretch[(self.hsm[i][hs] >> 4).clamp(1, 4094) as usize] as i32
+            };
         }
         self.i0 = c0 as usize;
         self.i1 = (((self.c4 & 0xff) << 8) | c0) as usize;
@@ -260,7 +274,7 @@ impl Predictor {
         self.slot_in(s0, NH * 2, &mut inp);
         self.slot_in(s1, NH * 2 + 2, &mut inp);
         // match model
-        let mk = NCTX * 2;  // за ним идут два входа совпадения и смещение, затем NH входов истории
+        let mk = NCTX * 2; // за ним идут два входа совпадения и смещение, затем NH входов истории
         self.mm_idx = usize::MAX;
         let mut mlb = 0usize;
         if self.mlen > 0 {
@@ -292,7 +306,9 @@ impl Predictor {
         let c2 = ((self.c4 >> 8) & 0xff) as usize;
         let q2 = self.a2.pp(&self.tb, pm, (c1 << 8) | c0 as usize);
         let h3 = (hmix(self.c4 & 0xffffff, 77) >> 16) as usize;
-        let q3 = self.a3.pp(&self.tb, pm, (h3 ^ ((c2 << 8) | c0 as usize)) & 0xffff);
+        let q3 = self
+            .a3
+            .pp(&self.tb, pm, (h3 ^ ((c2 << 8) | c0 as usize)) & 0xffff);
         let _ = c2;
         let (wa, wb, wc, wd) = self.fw;
         let pr = (pm * wa + q1 * wb + q2 * wc + q3 * wd + 8) >> 4;
@@ -363,7 +379,10 @@ impl Predictor {
         // word model: letters, digits and all bytes >= 128 (UTF-8)
         let is_w = c.is_ascii_alphanumeric() || c >= 128;
         if is_w {
-            self.word = hmix(self.word.wrapping_add(c.to_ascii_lowercase() as u32 + 1), 0x5bd1_e995);
+            self.word = hmix(
+                self.word.wrapping_add(c.to_ascii_lowercase() as u32 + 1),
+                0x5bd1_e995,
+            );
         } else if self.word != 0 {
             self.pword = self.word;
             self.word = 0;
@@ -421,7 +440,11 @@ pub struct Encoder {
 
 impl Encoder {
     pub fn new() -> Self {
-        Encoder { x1: 0, x2: 0xffff_ffff, out: Vec::new() }
+        Encoder {
+            x1: 0,
+            x2: 0xffff_ffff,
+            out: Vec::new(),
+        }
     }
     pub fn encode(&mut self, y: u32, p: u32) {
         let xmid = self.x1 + ((self.x2 - self.x1) >> 12) * p;
@@ -453,7 +476,13 @@ pub struct Decoder<'a> {
 
 impl<'a> Decoder<'a> {
     pub fn new(data: &'a [u8]) -> Self {
-        let mut d = Decoder { x1: 0, x2: 0xffff_ffff, x: 0, data, pos: 0 };
+        let mut d = Decoder {
+            x1: 0,
+            x2: 0xffff_ffff,
+            x: 0,
+            data,
+            pos: 0,
+        };
         for _ in 0..4 {
             d.x = (d.x << 8) | d.next() as u32;
         }

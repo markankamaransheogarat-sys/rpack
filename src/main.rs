@@ -36,7 +36,11 @@ fn crc32(d: &[u8]) -> u32 {
     for i in 0..256u32 {
         let mut c = i;
         for _ in 0..8 {
-            c = if c & 1 == 1 { 0xEDB8_8320 ^ (c >> 1) } else { c >> 1 };
+            c = if c & 1 == 1 {
+                0xEDB8_8320 ^ (c >> 1)
+            } else {
+                c >> 1
+            };
         }
         t[i as usize] = c;
     }
@@ -65,7 +69,12 @@ fn unpack_stream(d: &[u8]) -> Result<Vec<u8>, String> {
     if n > (1usize << 34) {
         return Err("неправдоподобный размер".into());
     }
-    let crc = u32::from_le_bytes(d.get(pos..pos + 4).ok_or("обрезанный файл")?.try_into().unwrap());
+    let crc = u32::from_le_bytes(
+        d.get(pos..pos + 4)
+            .ok_or("обрезанный файл")?
+            .try_into()
+            .unwrap(),
+    );
     pos += 4;
     let out = cm::decompress(&d[pos..], n);
     if crc32(&out) != crc {
@@ -77,14 +86,27 @@ fn unpack_stream(d: &[u8]) -> Result<Vec<u8>, String> {
 fn collect(path: &Path, base: &Path, out: &mut Vec<(String, PathBuf)>) -> Result<(), String> {
     let md = fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
     if md.is_dir() {
-        let mut ents: Vec<_> = fs::read_dir(path).map_err(|e| e.to_string())?.filter_map(|e| e.ok()).collect();
+        let mut ents: Vec<_> = fs::read_dir(path)
+            .map_err(|e| e.to_string())?
+            .filter_map(|e| e.ok())
+            .collect();
         ents.sort_by_key(|e| e.file_name());
         for e in ents {
             collect(&e.path(), base, out)?;
         }
     } else {
         let rel = path.strip_prefix(base).unwrap_or(path);
-        let name = rel.components().filter_map(|c| if let Component::Normal(s) = c { s.to_str() } else { None }).collect::<Vec<_>>().join("/");
+        let name = rel
+            .components()
+            .filter_map(|c| {
+                if let Component::Normal(s) = c {
+                    s.to_str()
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/");
         out.push((name, path.to_path_buf()));
     }
     Ok(())
@@ -98,7 +120,7 @@ fn cmd_add(out: &str, paths: &[String]) -> Result<(), String> {
     let mut files = Vec::new();
     for p in paths {
         let pp = Path::new(p);
-        let base = if pp.is_dir() { pp.parent().unwrap_or(Path::new("")).to_path_buf() } else { pp.parent().unwrap_or(Path::new("")).to_path_buf() };
+        let base = pp.parent().unwrap_or(Path::new("")).to_path_buf();
         collect(pp, &base, &mut files)?;
     }
     // похожие файлы рядом: для сплошного (solid) сжатия это даёт заметный выигрыш
@@ -119,12 +141,25 @@ fn cmd_add(out: &str, paths: &[String]) -> Result<(), String> {
     let t = Instant::now();
     let packed = pack_stream(&all);
     fs::write(out, &packed).map_err(|e| e.to_string())?;
-    println!("{} файлов, {} -> {} байт ({:.2}x), {:.1} с", files.len(), body.len(), packed.len(), body.len() as f64 / packed.len() as f64, t.elapsed().as_secs_f64());
+    println!(
+        "{} файлов, {} -> {} байт ({:.2}x), {:.1} с",
+        files.len(),
+        body.len(),
+        packed.len(),
+        body.len() as f64 / packed.len() as f64,
+        t.elapsed().as_secs_f64()
+    );
     Ok(())
 }
 
 fn safe_rel(name: &str) -> bool {
-    !name.is_empty() && !name.starts_with('/') && !name.contains('\\') && !name.contains(':') && name.split('/').all(|c| !c.is_empty() && c != "." && c != "..")
+    !name.is_empty()
+        && !name.starts_with('/')
+        && !name.contains('\\')
+        && !name.contains(':')
+        && name
+            .split('/')
+            .all(|c| !c.is_empty() && c != "." && c != "..")
 }
 
 fn cmd_extract(inp: &str, outdir: &str) -> Result<(), String> {
@@ -138,7 +173,8 @@ fn cmd_extract(inp: &str, outdir: &str) -> Result<(), String> {
     let mut list = Vec::new();
     for _ in 0..n {
         let l = get_varint(&all, &mut pos)? as usize;
-        let name = String::from_utf8(all.get(pos..pos + l).ok_or("обрезанный файл")?.to_vec()).map_err(|_| "имя не в UTF-8")?;
+        let name = String::from_utf8(all.get(pos..pos + l).ok_or("обрезанный файл")?.to_vec())
+            .map_err(|_| "имя не в UTF-8")?;
         pos += l;
         let sz = get_varint(&all, &mut pos)? as usize;
         list.push((name, sz));
@@ -162,7 +198,12 @@ fn cmd_extract(inp: &str, outdir: &str) -> Result<(), String> {
 fn external(cmd: &str, args: &[&str], data: &[u8]) -> Option<usize> {
     let tmp = std::env::temp_dir().join(format!("rpack_bench_{}", std::process::id()));
     fs::write(&tmp, data).ok()?;
-    let out = Command::new(cmd).args(args).arg("-c").arg(&tmp).output().ok()?;
+    let out = Command::new(cmd)
+        .args(args)
+        .arg("-c")
+        .arg(&tmp)
+        .output()
+        .ok()?;
     let _ = fs::remove_file(&tmp);
     if out.status.success() {
         Some(out.stdout.len())
@@ -172,7 +213,10 @@ fn external(cmd: &str, args: &[&str], data: &[u8]) -> Option<usize> {
 }
 
 fn cmd_bench(files: &[String]) -> Result<(), String> {
-    println!("{:<28} {:>10} {:>9} {:>9} {:>9} {:>9} {:>7}", "файл", "размер", "gzip -9", "bzip2 -9", "xz -9e", "rpack", "сек");
+    println!(
+        "{:<28} {:>10} {:>9} {:>9} {:>9} {:>9} {:>7}",
+        "файл", "размер", "gzip -9", "bzip2 -9", "xz -9e", "rpack", "сек"
+    );
     let (mut tot, mut tr) = (0usize, 0usize);
     for f in files {
         let data = fs::read(f).map_err(|e| format!("{f}: {e}"))?;
@@ -187,12 +231,29 @@ fn cmd_bench(files: &[String]) -> Result<(), String> {
         let b = external("bzip2", &["-9"], &data);
         let x = external("xz", &["-9e"], &data);
         let fmt = |v: Option<usize>| v.map(|n| n.to_string()).unwrap_or("-".into());
-        let name = Path::new(f).file_name().and_then(|s| s.to_str()).unwrap_or(f);
-        println!("{:<28} {:>10} {:>9} {:>9} {:>9} {:>9} {:>7.1}", name, data.len(), fmt(g), fmt(b), fmt(x), packed.len(), secs);
+        let name = Path::new(f)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(f);
+        println!(
+            "{:<28} {:>10} {:>9} {:>9} {:>9} {:>9} {:>7.1}",
+            name,
+            data.len(),
+            fmt(g),
+            fmt(b),
+            fmt(x),
+            packed.len(),
+            secs
+        );
         tot += data.len();
         tr += packed.len();
     }
-    println!("итого {} -> {} ({:.2}x); распаковка проверена побайтно", tot, tr, tot as f64 / tr as f64);
+    println!(
+        "итого {} -> {} ({:.2}x); распаковка проверена побайтно",
+        tot,
+        tr,
+        tot as f64 / tr as f64
+    );
     Ok(())
 }
 
@@ -204,7 +265,12 @@ fn run() -> Result<(), String> {
             let data = fs::read(&a[2]).map_err(|e| e.to_string())?;
             let p = pack_stream(&data);
             fs::write(&a[3], &p).map_err(|e| e.to_string())?;
-            println!("{} -> {} байт ({:.2}x)", data.len(), p.len(), data.len() as f64 / p.len().max(1) as f64);
+            println!(
+                "{} -> {} байт ({:.2}x)",
+                data.len(),
+                p.len(),
+                data.len() as f64 / p.len().max(1) as f64
+            );
             Ok(())
         }
         Some("d") if a.len() == 4 => {
@@ -240,7 +306,13 @@ mod tests {
             x = x.wrapping_mul(1664525).wrapping_add(1013904223);
             noise.push((x >> 24) as u8);
         }
-        let cases: Vec<Vec<u8>> = vec![vec![], vec![7], b"abcabcabcabc".repeat(500), noise, "привет, мир! ".repeat(300).into_bytes()];
+        let cases: Vec<Vec<u8>> = vec![
+            vec![],
+            vec![7],
+            b"abcabcabcabc".repeat(500),
+            noise,
+            "привет, мир! ".repeat(300).into_bytes(),
+        ];
         for c in cases {
             assert_eq!(unpack_stream(&pack_stream(&c)).unwrap(), c);
         }
